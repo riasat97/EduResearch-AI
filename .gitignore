@@ -1,0 +1,11 @@
+.env
+chroma_db/
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+.env.*.local
+/data/curriculum_snapshot.txt
+/evidence/*.png
+/evidence/*.jpg
+/evidence/*.mp4

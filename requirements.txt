@@ -1,0 +1,14 @@
+# New isolated Python 3.12 environment recommended. Test installs with pip check.
+crewai[litellm]>=1.0,<2.0
+langgraph>=1.0,<2.0
+langchain-text-splitters>=1.0,<2.0
+chromadb>=1.0,<2.0
+sentence-transformers>=3.0
+streamlit>=1.42,<2.0
+python-dotenv>=1.0
+beautifulsoup4>=4.12
+requests>=2.31
+pytest>=8.0
+
+# Official Ontario Mathematics PDF loading (Design 1.a.2.b)
+pypdf>=5.0,<7.0

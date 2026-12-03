@@ -1,0 +1,1 @@
+This directory is reserved for downloaded curriculum text during local indexing. Source snapshots are not prepackaged as verified official content. The indexer creates `curriculum_snapshot.txt` when run on a machine with network access.

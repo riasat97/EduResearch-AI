@@ -1,0 +1,20 @@
+EduResearch AI — Citation Validation Correction
+
+Files changed:
+- evaluation/metrics.py: recognize [S1], 【S1】, and ［S1］, but reject invented source IDs.
+- agents/research_worker.py: request consistent ASCII [S1] citation format.
+- app.py: display a specific citation verification warning rather than an ambiguous score-only warning.
+- tests/test_metrics.py: add 3 cases for Unicode citations and invented IDs.
+
+Apply:
+1. Stop Streamlit in the terminal using Ctrl+C.
+2. Extract this ZIP over the existing EduResearch_AI project root, preserving folders.
+3. Do not overwrite or delete the private .env, ChromaDB, or curriculum PDF.
+4. Run: python -m pytest -q
+5. Run: python -m streamlit run app.py
+6. Click Clear conversation and ask the Grade 6 algebra question again.
+7. Expand Reflection details: verify Citation IDs match sources = Yes.
+
+No workflow.py is included: your performance-timing modification remains intact.
+Offline test result in the prepared codebase: 11 passed.
+Live performance and browser appearance must be verified on your PC.
