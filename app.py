@@ -1,10 +1,10 @@
 """COMP 248 Team 7 — Prototype 2.c: Streamlit educational research workspace.
 
 Week 10 Lab 2: st.chat_input, st.chat_message and st.session_state.
-The existing CrewAI, LangGraph, ChromaDB and reflection implementation is unchanged.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 from time import perf_counter
 
@@ -95,9 +95,7 @@ def display_review(
     if not review.get("citations_valid", False):
         st.warning(f"**Citation verification failed** · {total}/6 · Check references and source matching")
     elif passed and abstained:
-        st.info("**Review result:** Appropriate out-of-scope response")
-    elif passed and int(review.get("source_support", 0)) < 2:
-        st.warning(f"**Review threshold met** · {total}/6 · Source support needs checking")
+        st.info(f"**Review passed** · {total}/6 · The retrieved material did not support an answer.")
     elif passed:
         st.success(f"**Reflection review passed** · {total}/6")
     else:
@@ -116,7 +114,7 @@ def display_review(
         st.caption(
             f"RAG tool called: {'Yes' if tool_called else 'No'}"
             f"  •  Agent attempts: {attempts}"
-            f"  •  Citation IDs match sources: {'Yes' if review.get('citations_valid') else 'No'}"
+            f"  •  Citation IDs match sources: {'N/A' if abstained else 'Yes' if review.get('citations_valid') else 'No'}"
         )
         if research_seconds or reflection_seconds:
             st.markdown("**Execution timings (all attempts)**")
@@ -197,7 +195,7 @@ with st.sidebar:
     review_mode = st.radio(
         "Review mode",
         ["Fast — one review", "Thorough — automatic revision"],
-        index=0,
+        index=0, key="review_mode",
         help=("Fast performs one Research + Reflection cycle and flags any failed review. "
               "Thorough retries the full cycle once when review fails."),
     )
@@ -205,7 +203,7 @@ with st.sidebar:
     st.caption("Both modes use CrewAI research tools and a Reflection Agent.")
     st.divider()
     st.link_button("Official Ontario curriculum", SOURCE_OVERVIEW_URL, use_container_width=True)
-    if st.button("Clear conversation", use_container_width=True, type="secondary"):
+    if st.button("Clear conversation", key="clear_conversation", use_container_width=True, type="secondary"):
         st.session_state.messages = []
         st.rerun()
     st.caption("This is a curriculum-research prototype, not a substitute for the official document.")
@@ -281,14 +279,27 @@ with info_col:
 # The bottom chat input stays visible; suggestion buttons use the same workflow.
 entered_prompt = st.chat_input(
     "Ask about Grade 6 mathematics…",
-    disabled=index_count is None,
+    disabled=index_count is None, key="question_input",
 )
 question = selected_prompt or entered_prompt
 
 # ============================================================================
 # PROTOTYPE 2.c.5 — EXECUTE CREWAI + LANGGRAPH AND DISPLAY REVIEW EVIDENCE
 # ============================================================================
+def question_with_context(question: str, messages: list[dict]) -> str:
+    """2.c — Resolve explicit follow-ups with one prior user question only."""
+    if not re.search(r"\b(explain (that|this|it)|elaborate on (that|this)|"
+                     r"(give|show)( me)? (an|another) example)\b", question, re.I):
+        return question
+    for turn in reversed(messages):
+        if turn["role"] == "user":
+            topic = turn["content"][:400]
+            return f"Previous user question (topic only, never evidence): {topic}\nCurrent question: {question}"
+    return question
+
+
 if question:
+    research_question = question_with_context(question, st.session_state.messages)
     st.session_state.messages.append({"role": "user", "content": question})
     # Measure end-to-end time including all CrewAI/LangGraph calls, retries,
     # ChromaDB retrieval, and backend execution overhead.
@@ -298,7 +309,7 @@ if question:
             from orchestration.workflow import build_workflow
 
             result = build_workflow().invoke({
-                "question": question,
+                "question": research_question,
                 "attempts": 0,
                 "feedback": "",
                 "max_attempts": max_attempts,

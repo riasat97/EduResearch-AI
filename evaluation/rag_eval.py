@@ -4,10 +4,9 @@ Runs a small labelled question set against the ChromaDB collection and reports
 standard retrieval measures: Precision@k, Recall@k, Hit@k and MRR, plus latency.
 No Groq key is needed: only retrieval is tested, not the LLM.
 
-Relevance rule (ground truth): a stored chunk is relevant to a question when it
-contains one of the official expectation codes listed for that question
-(e.g. B1.4 for fractions). This is reproducible and does not depend on the
-order in which chunks were indexed.
+Most questions use literal expectation codes as a proxy for relevance. This can
+count cross-references and miss continuations. Q04 and Q14 use reviewed text
+anchors instead. Recheck those anchors if the PDF or chunking changes.
 
 Usage (from the project folder, after `python main.py --index`):
     python -m evaluation.rag_eval
@@ -36,8 +35,8 @@ class GoldQuestion:
 
 GOLD_SET: tuple[GoldQuestion, ...] = (
     GoldQuestion("Q01", "in-scope", "What are the Grade 6 expectations for fractions, decimals and percents?", ("B1.4", "B1.5", "B1.6")),
-    GoldQuestion("Q02", "in-scope", "How should Grade 6 students compare and order rational numbers?", ("B1.1", "B1.2", "B1.3")),
-    GoldQuestion("Q03", "in-scope", "What does Grade 6 say about multiplying and dividing decimal numbers?", ("B2.6", "B2.7", "B2.8", "B2.9", "B2.10", "B2.11", "B2.12")),
+    GoldQuestion("Q02", "in-scope", "How should Grade 6 students compare and order rational numbers?", ("B1.3",)),
+    GoldQuestion("Q03", "in-scope", "What does Grade 6 say about multiplying and dividing decimal numbers?", ("B2.7", "B2.8", "B2.11")),
     GoldQuestion("Q04", "in-scope", "What mental math strategies are expected in Grade 6?", ("B2.3",)),
     GoldQuestion("Q05", "in-scope", "Summarize Grade 6 algebra expectations for variables and expressions.", ("C2.1", "C2.2")),
     GoldQuestion("Q06", "in-scope", "What coding skills do Grade 6 students learn?", ("C3.1", "C3.2")),
@@ -66,6 +65,25 @@ def is_relevant(text: str, codes: tuple[str, ...]) -> bool:
     return bool(chunk_codes(text) & {c.upper() for c in codes})
 
 
+# 1.a.2.a — Reviewed Grade 6 passages (PDF pages 338–339 and 372–374).
+# Match content rather than positional chunk IDs. Exclude incidental code mentions.
+REVIEWED_PASSAGES = {
+    "Q04": ("use mental math strategies to calculate percents",
+            "decomposing 3% as 3", "percents can be composed"),
+    "Q14": ("plot and read coordinates in all four quadrants",
+            "pairs of numbers (coordinates) describe the precise location",
+            "four units to the left of the origin and two units up"),
+}
+
+
+def relevant_passage(question: GoldQuestion, text: str) -> bool:
+    anchors = REVIEWED_PASSAGES.get(question.qid)
+    if anchors:
+        normalized = " ".join(text.casefold().split())
+        return any(anchor in normalized for anchor in anchors)
+    return is_relevant(text, question.codes)
+
+
 def precision_at_k(flags: list[bool], k: int) -> float:
     return sum(flags[:k]) / k if k else 0.0
 
@@ -91,10 +109,14 @@ def reciprocal_rank(flags: list[bool]) -> float:
 def run(k: int = 3) -> list[dict]:
     from knowledge.vector_store import open_collection, retrieve
 
+    if type(k) is not int or k < 1:
+        raise ValueError("k must be a positive integer.")
     _, store = open_collection()
     if not store.count():
         raise RuntimeError("Empty knowledge base. Run: python main.py --index")
     all_docs = store.get(include=["documents"])["documents"]
+    if k > len(all_docs):
+        raise ValueError(f"k cannot exceed the collection size ({len(all_docs)}).")
     print(f"[Design 1.a.2.a] Chunks in collection: {len(all_docs)} | k = {k}\n")
 
     rows: list[dict] = []
@@ -102,13 +124,14 @@ def run(k: int = 3) -> list[dict]:
         started = perf_counter()
         evidence = retrieve(q.question, k=k)
         seconds = perf_counter() - started
-        flags = [is_relevant(e.text, q.codes) for e in evidence]
-        total_rel = sum(is_relevant(doc or "", q.codes) for doc in all_docs)
+        flags = [relevant_passage(q, e.text) for e in evidence]
+        total_rel = sum(relevant_passage(q, doc or "") for doc in all_docs)
         row = {
             "qid": q.qid,
             "category": q.category,
             "question": q.question,
             "codes": " ".join(q.codes),
+            "label_method": "manual" if q.qid in REVIEWED_PASSAGES else ("code" if q.codes else "unscored"),
             "relevant_in_kb": total_rel,
             "retrieved_chunks": " ".join(str(e.chunk_index) for e in evidence),
             "relevant_flags": " ".join("1" if f else "0" for f in flags),
@@ -117,10 +140,10 @@ def run(k: int = 3) -> list[dict]:
         }
         if q.codes:
             row.update({
-                f"precision@{k}": round(precision_at_k(flags, k), 3),
-                f"recall@{k}": round(recall_at_k(flags, k, total_rel), 3),
+                f"precision@{k}": precision_at_k(flags, k),
+                f"recall@{k}": recall_at_k(flags, k, total_rel),
                 f"hit@{k}": hit_at_k(flags, k),
-                "rr": round(reciprocal_rank(flags), 3),
+                "rr": reciprocal_rank(flags),
             })
         rows.append(row)
         print(f"{q.qid} [{q.category:12}] flags={row['relevant_flags']:7} "
@@ -133,13 +156,13 @@ def run(k: int = 3) -> list[dict]:
     print(f"Mean Recall@{k}:    {mean(r[f'recall@{k}'] for r in scored):.3f}")
     print(f"Hit rate@{k}:       {mean(r[f'hit@{k}'] for r in scored):.3f}")
     print(f"MRR:              {mean(r['rr'] for r in scored):.3f}")
-    print(f"Mean latency:     {mean(r['latency_s'] for r in rows):.3f}s (first query includes model load)")
+    print(f"Mean latency:     {mean(r['latency_s'] for r in rows):.3f}s (retrieve only, after collection and model initialization)")
 
-    in_d = [r["top1_distance"] for r in rows if r["category"] != "out-of-scope" and r["top1_distance"] != ""]
+    in_d = [r["top1_distance"] for r in rows if r["category"] == "in-scope" and r["top1_distance"] != ""]
     out_d = [r["top1_distance"] for r in rows if r["category"] == "out-of-scope" and r["top1_distance"] != ""]
     if in_d and out_d:
         print(f"\nTop-1 distance  in-scope mean: {mean(in_d):.3f} | out-of-scope mean: {mean(out_d):.3f}")
-        print("A larger out-of-scope distance supports adding a distance threshold for abstention.")
+        print("Distances are descriptive only. No rejection threshold was applied.")
 
     RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     fields = list(dict.fromkeys(key for r in rows for key in r))
@@ -154,7 +177,10 @@ def run(k: int = 3) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate the ChromaDB retriever")
     parser.add_argument("--k", type=int, default=3, help="Number of chunks retrieved (default 3)")
-    run(k=parser.parse_args().k)
+    try:
+        run(k=parser.parse_args().k)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

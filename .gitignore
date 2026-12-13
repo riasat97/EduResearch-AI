@@ -9,3 +9,4 @@ __pycache__/
 /evidence/*.png
 /evidence/*.jpg
 /evidence/*.mp4
+/evaluation/results/*.csv

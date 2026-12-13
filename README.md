@@ -3,7 +3,7 @@
 **COMP 248 — AI Systems Design | Team 7**  
 **Project:** Multi-Agent Educational Research and Summarization Assistant  
 **Domain:** School-level education — Ontario Grade 6 Mathematics  
-**Status (December 3, 2026):** Working two-agent prototype; remaining design documentation and broader evaluation are in progress.
+**Status (December 13, 2026)** — Two working agents, a retrieval benchmark and a separate live workflow evaluation. See [project status](docs/PROJECT_STATUS.md) for measured results and limitations.
 
 ## 1. Project overview
 
@@ -36,8 +36,8 @@ Research Worker (CrewAI + Groq)
          +--> search_grade6_curriculum tool
                  |
                  +--> SentenceTransformer embeddings + ChromaDB
-                 |        (top 3 curriculum chunks)
-                 +--> Official Grade 6 source passages [S1], [S2], [S3]
+                 |        (top 3 curriculum chunks per search)
+                 +--> Official Grade 6 passages with stable IDs [S1], [S2], …
          |
          v
 Grounded draft with citations
@@ -103,7 +103,7 @@ The model ID is configurable. Use a model available in your Groq account. CrewAI
 
 The official source is **The Ontario Curriculum, Grades 1–8: Mathematics (2020)**. The loader reads the Grade 6 section from a local PDF to avoid relying on a JavaScript-rendered curriculum webpage.
 
-1. Download the [official Ontario mathematics curriculum PDF](https://assets-us-01.kc-usercontent.com/fbd574c4-da36-0066-a0c5-849ffb2de96e/90439c6e-f40c-4b58-840c-557ed88a9345/The%20Ontario%20Curriculum%20Grades%201%E2%80%938%20-%20Mathematics%2C%202020%20%28January%202021%29.pdf).
+1. If the supplied PDF is missing, download the [official Ontario mathematics curriculum PDF](https://assets-us-01.kc-usercontent.com/fbd574c4-da36-0066-a0c5-849ffb2de96e/90439c6e-f40c-4b58-840c-557ed88a9345/The%20Ontario%20Curriculum%20Grades%201%E2%80%938%20-%20Mathematics%2C%202020%20%28January%202021%29.pdf).
 2. Save it as **`data/ontario_math_grades_1_to_8_2020.pdf`** (exact filename).
 3. From the project root, run:
 
@@ -141,6 +141,8 @@ Example questions:
 - `What are the Grade 6 mathematics expectations related to data literacy?`
 - `What is the capital of Japan?` *(out-of-scope check)*
 
+For explicit follow-ups such as “Can you explain that with an example?”, Streamlit supplies up to 400 characters of the last user question as topic context. The worker searches again. Previous answers do not supply evidence. Clear conversation removes this session history. Independent questions and CLI invocations start without prior context.
+
 The interface displays the answer, cited curriculum excerpts, a review decision and score, an expandable execution trace, and **“Completed in ...”** elapsed time below each finished response. The timer shows the **measured time after completion**, not a live countdown.
 
 ### Review modes in the Streamlit sidebar
@@ -175,25 +177,32 @@ The Reflection Worker evaluates:
 
 The current program marks a review as passed only when **all** of the following hold:
 
-- The total score is at least **5/6**.
-- The Research Worker made at least one RAG tool call.
-- Citation IDs refer to retrieved evidence (such as `[S1]`, `[S2]`) **or** the program detects an unsupported-answer abstention without fabricated citations.
+- The total reaches **5/6** and **source support is 2/2**. The reviewer checks each claim against its cited passage, checks whether the answer addresses the question, and checks whether it covers the requested parts.
+- The final research attempt retrieves evidence through the CrewAI tool.
+- An answer cites only IDs returned during that attempt, or gives the complete standalone response “The supplied curriculum does not contain the requested information.” The reviewer must judge the abstention justified.
 
-The validator accepts ASCII `[S1]` and supported Unicode bracket variants. **Citation-ID validity only checks that IDs correspond to retrieved passages; it does not independently establish that each factual claim is true.** Likewise, a 6/6 model-generated review score is not a verified accuracy measurement.
+Each attempt allows up to two tool searches. The first occurrence of a source passage gets the next ID. Subsequent searches reuse that ID for the same passage and retain earlier evidence. A revision starts a fresh set of IDs. The reviewer and interface receive the final attempt’s evidence. Tool counts and timings include all attempts.
 
-## 8. Performance observations
+The validator accepts ASCII and supported Unicode brackets. ID matching cannot establish whether a claim follows from a source. Both agents use the configured model, so review scores are automated quality signals. Human correctness judgments must be recorded separately.
 
-Terminal logs identify the time spent in RAG retrieval, Research Worker, Reflection Worker, and the full response. The Streamlit chat also records an elapsed time per answer.
+## 8. Evaluation and performance
 
-**Recorded local runs (December 3, 2026):**
+Run from the project root with the existing index.
 
-| Stage of development | Measured end-to-end / combined time | Notes |
-| --- | ---: | --- |
-| Initial agent execution | 109.2 s | Research 96.0 s; Reflection 13.2 s (combined agent time) |
-| Timed run with automatic revision | 85.3 s | Two Research + Reflection cycles |
-| Optimized Fast-mode run | **26.0 s** | Research 21.4 s; Reflection 1.4 s; approximately 10.7 s first RAG retrieval |
+```powershell
+python -m evaluation.rag_eval
+python -m evaluation.workflow_eval --mode both --pause 15
+```
 
-These observations are **individual runs under different configurations**, not a controlled performance benchmark. Groq latency, model availability, cold-start embedding load, and agent tool calls can change response times. The latest observed result is **26 seconds**, not a guaranteed response time. Repeated queries should be tested to report a meaningful average.
+**1.a.2.a — Retrieval.** Shehara’s evaluator runs locally without Groq. It scores 12 in-scope and two ambiguous questions. Two unrelated questions contribute distances and latency only. Set `--k` between 1 and the collection size. The output is `evaluation/results/rag_eval_results.csv`.
+
+Q02 targets B1.3 and Q03 targets B2.7, B2.8 and B2.11. Q04 and Q14 use manually checked phrases from PDF pages 338–339 and 372–374 for both the collection and the retrieved passages. These labels include relevant continuations and exclude incidental references. Most other labels still depend on literal codes and can miss context or credit cross-references. Recheck the labels after changing the PDF or chunking. No automatic distance threshold is applied.
+
+On the existing 137 passages, Precision@3 was **0.500**, Recall@3 **0.504**, Hit Rate@3 **1.000** and MRR@3 **0.833**. Mean retrieval time was **0.034 s** over 16 queries after collection and model initialization. A hit means at least one labelled passage was retrieved. It does not establish answer correctness.
+
+**1.a.3 / 2.d — Live workflow.** The second command uses the configured Groq account. The default sample is Q01, Q04, Q14, Q15 and Q16 in both modes, alternating which mode runs first. Use `--mode fast` or `--mode thorough` and `--ids Q01 Q15` for a smaller run. The optional pause spaces requests to reduce rate-limit pressure. It is excluded from elapsed time.
+
+Each run writes a timestamped CSV under `evaluation/results/`. Check the row count and error column before using a run. Failed requests are excluded from averages and cause a nonzero exit. An interruption leaves completed rows on disk. Review the answer and the source-to-chunk mapping before filling in `human_correct`. Citation rates exclude abstentions, revision success counts only second attempts, and unrelated-question abstention is measured separately. A missing denominator is reported as N/A. Timing covers the graph invocation, including any provider retries and revision. Retrieval is part of research time. Initial collection setup and rendering are excluded. See [measured workflow results](docs/PROJECT_STATUS.md).
 
 ## 9. Verification and test plan
 
@@ -204,7 +213,7 @@ python -m pytest -q
 python -m pip check
 ```
 
-The consolidated current patch set passed **19 offline tests** (December 3, 2026). These test parsing, PDF extraction controls, reflection and citation validation, elapsed-time formatting, and review-mode routing. Offline tests do **not** replace a live Groq/Streamlit integration demonstration.
+The merged baseline passed 23 tests. Additional regression tests cover repeated searches, evidence across attempts, review gates, benchmark labels, invalid k values and Streamlit follow-ups. See [project status](docs/PROJECT_STATUS.md) for the current test count.
 
 **Manual end-to-end checks:**
 
@@ -237,12 +246,14 @@ EduResearch_AI/
 ├── orchestration/
 │   └── workflow.py                # LangGraph state and Fast/Thorough routing
 ├── evaluation/
+│   ├── rag_eval.py                # Retrieval benchmark and CSV export
+│   ├── workflow_eval.py           # Live paired workflow evaluation
 │   └── metrics.py                 # Reflection scores, citation checks, pass conditions
 ├── utils/
 │   └── performance.py             # Human-readable elapsed-time formatting
 ├── tests/                         # Automated offline tests
 ├── data/
-│   ├── ontario_math_grades_1_to_8_2020.pdf  # Download separately
+│   ├── ontario_math_grades_1_to_8_2020.pdf  # Official source
 │   └── curriculum_snapshot.txt    # Generated by indexing
 ├── chroma_db/                     # Generated persistent index
 ├── diagrams/                      # Architecture draft; final UML still required
@@ -256,8 +267,8 @@ EduResearch_AI/
 | Requirement | Implemented component / documentation | Status |
 | --- | --- | --- |
 | **Design 1.a.1** — Multi-agent architecture, roles, tools and workflows | Four-agent two-tier design in `docs/PROJECT_PLAN.md`; two working CrewAI agents | Design needs final individual workflows |
-| **Design 1.a.2** — Naïve RAG, source and evaluation measures | `knowledge/`, official Ontario Mathematics PDF; planned retrieval metrics | Working RAG; quantitative retrieval evaluation pending |
-| **Design 1.a.3** — Reflective capability, workflow and measures | `agents/reflection_worker.py`, `evaluation/metrics.py`, conditional LangGraph route | Working; final diagram/evaluation pending |
+| **Design 1.a.2** — Naïve RAG, source and evaluation measures | `knowledge/`, official Ontario Mathematics PDF, `evaluation/rag_eval.py` | Evaluated on 16 questions |
+| **Design 1.a.3** — Reflective capability, workflow and measures | `agents/reflection_worker.py`, `evaluation/metrics.py`, conditional LangGraph route | Working with live workflow evaluation |
 | **Design 1.b** — Main knowledge base and data model | ChromaDB records with content, IDs, embeddings and source metadata | Implemented; report description to finalize |
 | **Design 1.c** — UML diagrams | `diagrams/` | Final component and sequence diagrams pending |
 | **Design 1.d** — Responsible AI | Source attribution, out-of-scope handling and privacy/fairness discussion | Analysis and report pending |
@@ -268,7 +279,7 @@ EduResearch_AI/
 
 ## 12. Remaining deliverables
 
-- Confirm answer quality and document a small, **labeled** retrieval test set before claiming Precision@3, Recall@3, MRR or groundedness values.
+- Independently review the benchmark answers and citations before reporting factual accuracy.
 - Finalize four **individual agent workflow diagrams**, UML component diagram and UML sequence diagram; clearly label design-only components.
 - Complete the analysis report in the professor's assignment order (Design 1.a–1.d; Prototype 2.a–2.d), with real screenshots, assumptions, references and meeting log.
 - Prepare the team presentation (maximum eight slides) and final submission ZIP per the assignment instructions.
@@ -293,4 +304,4 @@ EduResearch_AI/
 - [LangGraph documentation](https://docs.langchain.com/oss/python/langgraph/overview).
 - [Chroma documentation](https://docs.trychroma.com/).
 - [Streamlit documentation](https://docs.streamlit.io/).
-- COMP 248 — AI Systems Design, Professor Mayy Habayeb, project assignment and class labs (Weeks 8–11).
+- COMP 248 — AI Systems Design, Professor Mayy Habayeb, project assignment and class labs (Weeks 8–13).

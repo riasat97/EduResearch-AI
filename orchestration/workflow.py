@@ -29,6 +29,7 @@ class ResearchState(TypedDict, total=False):
     review: dict
     evidence: list[dict]
     tool_called: bool
+    first_review: dict
     attempts: int
     research_seconds: float
     reflection_seconds: float
@@ -52,7 +53,7 @@ def build_workflow():
         return {
             "answer": answer,
             "evidence": [vars(e) for e in trace.evidence],
-            "tool_called": trace.calls > 0,
+            "tool_called": trace.calls > 0 and bool(trace.evidence),
             "attempts": state.get("attempts", 0) + 1,
             "research_seconds": state.get("research_seconds", 0.0) + elapsed,
             "retrieval_seconds": state.get("retrieval_seconds", 0.0) + trace.retrieval_seconds,
@@ -72,6 +73,7 @@ def build_workflow():
             print(f"[Performance] Reflection Worker: {elapsed:.1f}s", flush=True)
         return {
             "review": review,
+            "first_review": state.get("first_review", review),
             "feedback": review["feedback"],
             "reflection_seconds": state.get("reflection_seconds", 0.0) + elapsed,
         }

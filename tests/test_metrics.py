@@ -71,3 +71,30 @@ def test_mixed_unicode_ascii_citations_are_valid_when_ids_match():
         tool_called=True,
     )
     assert result["passed"] is True
+
+
+def test_partial_source_support_cannot_pass_at_five():
+    review = checked_review(dict(source_support=1, relevance=2, completeness=2),
+                            answer="Numbers [S1].", evidence_ids={"S1"}, tool_called=True)
+    assert review["total"] == 5 and not review["passed"]
+    assert "unsupported" in review["feedback"]
+
+
+def test_claims_cannot_borrow_an_abstention():
+    from evaluation.metrics import ABSTENTION
+
+    for answer in ("Not found. The capital is Tokyo.", ABSTENTION + " A claim [S1].",
+                   "A claim. " + ABSTENTION, ABSTENTION + " [S9]"):
+        review = checked_review(dict(source_support=2, relevance=2, completeness=2),
+                                answer=answer, evidence_ids={"S1"}, tool_called=True)
+        assert not review["passed"] and not review["abstained"]
+
+
+def test_parenthesized_groups_keep_every_citation():
+    from evaluation.metrics import normalize_citations
+
+    assert normalize_citations("Fact (S1, S2). (x, y)") == "Fact [S1] [S2]. (x, y)"
+    review = checked_review(dict(source_support=2, relevance=2, completeness=2),
+                            answer="Fact [S1] and more (S2, S99).",
+                            evidence_ids={"S1", "S2"}, tool_called=True)
+    assert not review["citations_valid"] and not review["passed"]
